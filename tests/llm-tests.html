@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CareerPath AI — LLM Layer Test Harness</title>
+</head>
+<body>
+<h3>CareerPath AI LLM test harness (headless)</h3>
+<pre id="results">PENDING</pre>
+
+<script src="../src/data-catalog.js"></script>
+<script src="../src/state.js"></script>
+<script src="../src/intelligence-engine.js"></script>
+<script src="../src/llm-core.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  const Catalog = window.CareerPath.Catalog;
+  const Engine = window.CareerPath.Engine;
+  const LLMCore = window.CareerPath.LLMCore;
+  const State = window.CareerPath.State;
+
+  const results = [];
+  function test(name, fn) {
+    return { name, fn };
+  }
+  async function runAll() {
+    const tests = buildTests();
+    let passed = 0;
+    const failures = [];
+    for (const t of tests) {
+      try {
+        await t.fn();
+        passed++;
+        results.push({ name: t.name, status: 'PASS' });
+      } catch (err) {
+        failures.push({ name: t.name, error: String(err && err.message || err) });
+        results.push({ name: t.name, status: 'FAIL', error: String(err && err.message || err) });
+      }
+    }
+    document.getElementById('results').textContent = 'CPTESTS ' + JSON.stringify({
+      total: tests.length,
+      passed,
+      failed: failures.length,
+      failures
+    });
+  }
+
+  function assert(cond, msg) {
+    if (!cond) throw new Error(msg || 'assertion failed');
+  }
+  function assertEquals(actual, expected, msg) {
+    if (actual !== expected) throw new Error((msg || 'assertEquals') + ` — expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+  }
+
+  // ---- fetch stubbing for simulated Gemini / OpenAI endpoints ----
+  const realFetch = window.fetch ? window.fetch.bind(window) : null;
+  window.__fetchCalls = [];
+  window.__scenario = 'gemini_ok';
+
+  function geminiBodyFor(text) {
+    return { candidates: [{ content: { parts: [{ text }] } }] };
+  }
+  function openaiBodyFor(content) {
+    return { choices: [{ message: { content } }] };
+  }
+
+  window.fetch = async function (url, opts) {
+    const urlStr = String(url);
+    window.__fetchCalls.push({ url: urlStr, opts });
+
+    if (urlStr.indexOf('generativelanguage.googleapis.com') !== -1) {
+      switch (window.__scenario) {
+        case 'gemini_ok':
+          return jsonOk(geminiBodyFor(JSON.stringify(samplePhase3Data())));
+        case 'gemini_fenced':
+          return jsonOk(geminiBodyFor('```json\n' + JSON.stringify(samplePhase3Data()) + '\n```'));
+        case 'gemini_text':
+          return jsonOk(geminiBodyFor('Mentor reply grounded in your verified skills.'));
+        case 'gemini_badjson':
+          return jsonOk(geminiBodyFor('not json at all {'));
+        case 'gemini_error400':
+          return { ok: false, status: 400, text: async () => JSON.stringify({ error: { message: 'API key not valid' } }), json: async () => ({}) };
+        case 'gemini_empty':
+          return jsonOk({ candidates: [] });
+        default:
+          throw new Error('Unknown scenario ' + window.__scenario);
+      }
+    }
+
+    if (urlStr.indexOf('api.openai.com') !== -1) {
+      switch (window.__scenario) {
+        case 'openai_ok':
+          return jsonOk(openaiBodyFor(JSON.stringify(samplePhase3Data())));
+        case 'openai_text':
+          return jsonOk(openaiBodyFor('Plain mentor answer text.'));
+        default:
+          throw new Error('Unknown scenario ' + window.__scenario);
+      }
+    }
+
+    throw new Error('Unexpected fetch URL in test: ' + urlStr);
+  };
+
+  function jsonOk(payload) {
+    return { ok: true, status: 200, text: async () => JSON.stringify(payload), json: async () => payload };
+  }
+
+  function samplePhase3Data() {
+    return {
+      crossBranchNote: 'Simulated cross-branch note.',
+      recommendations: [{
+        rank: 1,
+        role: 'AI Engineer',
+        suitabilityScore: 91,
+        alignmentLabel: 'Strong Alignment',
+        whyItMatches: 'Simulated match rationale.',
+        existingRelevantSkills: ['Python', 'Machine Learning'],
+        missingSkills: ['RAG', 'LLM Development'],
+        careerRequirements: ['Python (Foundation)'],
+        futureLearningDirection: 'LLM engineering depth',
+        projectSuggestions: ['RAG assistant with eval harness']
+      }]
+    };
+  }
+
+  // Nested required-field lists mirrored from llm/schemas.json
+  const SCHEMA_NESTED_REQUIRED = {
+    phase1_profile_analysis: { listKey: 'verifiedCapabilities', fields: ['skill', 'evidenceTier', 'estimatedLevel', 'evidenceNotes'] },
+    phase2_interest_ability_report: { listKey: 'suggestedDirections', fields: ['role', 'plainDescription', 'whyItFits'] },
+    phase3_career_recommendations: { listKey: 'recommendations', fields: ['rank', 'role', 'suitabilityScore', 'alignmentLabel', 'whyItMatches', 'existingRelevantSkills', 'missingSkills', 'careerRequirements', 'futureLearningDirection', 'projectSuggestions'] },
+    phase4_skill_gap_report: { listKey: 'skills', fields: ['skill', 'status', 'proficiencyPct', 'confidenceSource', 'priority', 'reason'] },
+    phase5_dynamic_roadmap: { listKey: 'milestones', fields: ['id', 'level', 'skillToLearn', 'whyRequired', 'currentProficiency', 'targetProficiency', 'resources', 'practicalExercises', 'miniProject', 'completionCriteria', 'assessmentQuestions', 'nextMilestone'] }
+  };
+
+  const EXPECTED_TOP_REQUIRED = {
+    phase3_career_recommendations: ['recommendations', 'crossBranchNote'],
+    phase4_skill_gap_report: ['targetRole', 'overallReadinessPct', 'skippedBeginnerTopics', 'skills', 'uncertaintyNotes', 'priorityOrder'],
+    phase5_dynamic_roadmap: ['targetRole', 'skippedLevels', 'milestones', 'resourceUpdateAlerts'],
+    phase6_project_review: ['projectPurpose', 'identifiedTechnologies', 'architectureSummary', 'verifiedIssues', 'needsManualCheck', 'improvements', 'recommendedFeatures', 'industryRelevance']
+  };
+
+  function checkRequired(name, obj, requiredFields, ctx) {
+    requiredFields.forEach((f) => assert(Object.prototype.hasOwnProperty.call(obj, f), `${name}: missing required field "${f}"${ctx || ''}`));
+  }
+
+  function buildTests() {
+    const sampleProfile = Catalog.createSampleStudentProfile();
+    const demoUser = { id: 'usr_demo_aarav', name: 'Aarav Sharma', email: 'aarav@careerpath.edu' };
+    const freshUser = { id: 'usr_new_1', name: 'New Student', email: 'new@x.edu' };
+    const defaultState = State.createDefaultState(demoUser);
+
+    return [
+      // ---------- llm-core: master prompt guardrails ----------
+      test('master prompt embeds evidence-tier + anti-fabrication + JSON-only rules', () => {
+        const p = LLMCore.MASTER_SYSTEM_PROMPT;
+        ['self-reported', 'certificate-backed', 'project-demonstrated', 'assessment-verified'].forEach((k) =>
+          assert(p.toLowerCase().indexOf(k.replace('-', ' ')) !== -1 || p.indexOf(k) !== -1 || p.toLowerCase().indexOf(k.replace('-', ' ')) !== -1, 'prompt missing evidence tier wording: ' + k));
+        assert(p.indexOf('fabricate') !== -1, 'prompt missing anti-fabrication rule');
+        assert(p.indexOf('Never claim to have inspected') !== -1, 'prompt missing no-unverified-code-inspection rule');
+        assert(/valid JSON/i.test(p), 'prompt missing JSON-only output rule');
+        assert(p.indexOf('Markdown fences') !== -1, 'prompt missing no-markdown-fences rule');
+        assert(p.indexOf('beginner-level learning') !== -1, 'prompt missing never-recommend-beginner rule');
+      }),
+
+      // ---------- llm-core: fence stripping ----------
+      test('stripCodeFences removes leading/trailing fences', () => {
+        assertEquals(LLMCore.stripCodeFences('```json\n{"a":1}\n```'), '{"a":1}', 'fenced json');
+        assertEquals(LLMCore.stripCodeFences('```\n{"a":1}\n```'), '{"a":1}', 'bare fence');
+        assertEquals(LLMCore.stripCodeFences('  {"a":1}  '), '{"a":1}', 'plain json trimmed');
+        assertEquals(LLMCore.stripCodeFences(''), '', 'empty input');
+        assertEquals(LLMCore.stripCodeFences(null), '', 'null input');
+      }),
+
+      // ---------- llm-core: structured prompt builder ----------
+      test('buildStructuredPrompt emits task, context, payload, and schema instruction', () => {
+        const prompt = LLMCore.buildStructuredPrompt('phase3_career_recommendations', { profile: { branch: 'CSE' } }, { targetBranch: 'ECE' });
+        assert(prompt.indexOf('TASK: phase3_career_recommendations') !== -1, 'missing TASK header');
+        assert(prompt.indexOf('STUDENT_CONTEXT_JSON:') !== -1, 'missing context block');
+        assert(prompt.indexOf('"branch": "CSE"') !== -1, 'context JSON not serialized');
+        assert(prompt.indexOf('TASK_INPUT_JSON:') !== -1, 'missing payload block');
+        assert(prompt.indexOf('"targetBranch": "ECE"') !== -1, 'payload JSON not serialized');
+        assert(prompt.indexOf('OUTPUT_REQUIREMENT:') !== -1, 'missing output requirement block');
+        assert(prompt.indexOf('"crossBranchNote"') !== -1, 'phase3 schema shape not embedded');
+        assert(prompt.indexOf('no markdown fences') !== -1, 'JSON-only instruction missing');
+      }),
+      test('buildStructuredPrompt falls back to generic instruction for unknown/free-text tasks', () => {
+        const prompt = LLMCore.buildStructuredPrompt('phase6_career_mentor_chat', { profile: {} }, { question: 'hi' });
+        assert(prompt.indexOf('Respond clearly and concisely') !== -1, 'free-text tasks must not get a JSON schema instruction');
+        assert(prompt.indexOf('OUTPUT_REQUIREMENT:') !== -1, 'output requirement block still expected');
+      }),
+
+      // ---------- llm-core: schema table consistency ----------
+      test('PHASE_SCHEMAS required lists match llm/schemas.json requirements', () => {
+        Object.keys(EXPECTED_TOP_REQUIRED).forEach((phase) => {
+          const schema = LLMCore.PHASE_SCHEMAS[phase];
+          assert(schema, 'phase missing from PHASE_SCHEMAS: ' + phase);
+          assertEquals(JSON.stringify(schema.required.slice().sort()), JSON.stringify(EXPECTED_TOP_REQUIRED[phase].slice().sort()), 'required mismatch for ' + phase);
+          assert(schema.shape.indexOf('string') !== -1, 'shape string missing types for ' + phase);
+        });
+      }),
+      test('every schema shape mentions each of its required top-level fields', () => {
+        Object.keys(LLMCore.PHASE_SCHEMAS).forEach((phase) => {
+          const s = LLMCore.PHASE_SCHEMAS[phase];
+          s.required.forEach((f) => assert(s.shape.indexOf('"' + f + '"') !== -1, phase + ': shape omits required field ' + f));
+        });
+      }),
+
+      // ---------- evidence engine outputs satisfy schemas (fallback path quality) ----------
+      test('phase1 fallback output satisfies phase1 schema (required + nested fields)', () => {
+        const out = Engine.analyzePhase1Profile(sampleProfile, defaultState.trackingEvents);
+        checkRequired('phase1', out, ['studentSummary', 'verifiedCapabilities', 'evidenceBreakdown', 'profileCompletenessPct', 'missingCriticalInfo']);
+        assertEquals(out.profileCompletenessPct, 100, 'sample profile should be 100% complete');
+        assertEquals(out.missingCriticalInfo.length, 0, 'sample profile should have no missing critical info');
+        assert(out.verifiedCapabilities.length >= 8, 'expected at least 8 tracked capabilities');
+        out.verifiedCapabilities.forEach((c) =>
+          checkRequired('phase1.capability', c, SCHEMA_NESTED_REQUIRED.phase1_profile_analysis.fields));
+        const tiers = new Set(out.verifiedCapabilities.map((c) => c.evidenceTier));
+        assert(tiers.has('assessment_verified'), 'expected assessment_verified tier in sample profile');
+        assert(tiers.has('project_demonstrated'), 'expected project_demonstrated tier in sample profile');
+      }),
+      test('phase2 fallback output satisfies phase2 schema', () => {
+        const out = Engine.analyzePhase2Discovery(sampleProfile);
+        checkRequired('phase2', out, ['assessmentSummary', 'abilityScores', 'dominantDomains', 'suggestedDirections', 'plainLanguageExplanation']);
+        assert(out.assessmentSummary.indexOf('83%') !== -1, 'assessment summary should cite verified score');
+        assert(out.dominantDomains.indexOf('ai') !== -1, 'ai interest (rated 5) should be a dominant domain');
+        assert(out.suggestedDirections.length > 0 && out.suggestedDirections.length <= 4, 'expected 1-4 suggested directions');
+        out.suggestedDirections.forEach((d) => checkRequired('phase2.direction', d, SCHEMA_NESTED_REQUIRED.phase2_interest_ability_report.fields));
+      }),
+      test('phase3 fallback output satisfies phase3 schema and ranking invariants', () => {
+        const out = Engine.generatePhase3Recommendations(sampleProfile, defaultState.trackingEvents);
+        checkRequired('phase3', out, EXPECTED_TOP_REQUIRED.phase3_career_recommendations);
+        assertEquals(out.recommendations.length, 5, 'expected top-5 recommendations');
+        const statuses = new Set(['Strong Alignment', 'High Potential Match', 'Exploratory Option']);
+        out.recommendations.forEach((r, i) => {
+          assertEquals(r.rank, i + 1, 'rank must equal 1-based position');
+          assert(statuses.has(r.alignmentLabel), 'alignmentLabel not in schema enum: ' + r.alignmentLabel);
+          assert(r.suitabilityScore >= 0 && r.suitabilityScore <= 98, 'suitabilityScore out of bounds');
+          assert(Array.isArray(r.careerRequirements) && r.careerRequirements.length > 0, 'careerRequirements must be non-empty');
+          assert(Array.isArray(r.projectSuggestions) && r.projectSuggestions.length > 0, 'projectSuggestions must be non-empty');
+          assert(typeof r.whyItMatches === 'string' && r.whyItMatches.length > 0, 'whyItMatches must be a non-empty string');
+          if (i > 0) assert(r.suitabilityScore <= out.recommendations[i - 1].suitabilityScore, 'recommendations must be sorted descending');
+          checkRequired('phase3.rec', r, SCHEMA_NESTED_REQUIRED.phase3_career_recommendations.fields);
+        });
+        assert(typeof out.crossBranchNote === 'string' && out.crossBranchNote.length > 0, 'crossBranchNote must be non-empty');
+      }),
+      test('phase4 fallback output satisfies schema and honours evidence tiers', () => {
+        const out = Engine.generatePhase4SkillGap(sampleProfile, 'AI Engineer', defaultState.trackingEvents);
+        checkRequired('phase4', out, EXPECTED_TOP_REQUIRED.phase4_skill_gap_report);
+        assertEquals(out.targetRole, 'AI Engineer', 'targetRole echo');
+        assert(out.overallReadinessPct >= 0 && out.overallReadinessPct <= 100, 'readiness out of range');
+        const statusEnum = new Set(['Already demonstrated', 'Strong', 'Intermediate', 'Needs improvement', 'Not yet learned']);
+        const priorityEnum = new Set(['Critical', 'High', 'Medium', 'Skipped']);
+        const bySkill = {};
+        out.skills.forEach((s) => {
+          checkRequired('phase4.skill', s, SCHEMA_NESTED_REQUIRED.phase4_skill_gap_report.fields);
+          assert(statusEnum.has(s.status), 'status not in enum: ' + s.status);
+          assert(priorityEnum.has(s.priority), 'priority not in enum: ' + s.priority);
+          assert(typeof s.confidenceSource === 'string' && s.confidenceSource.length > 0, 'confidenceSource must be present');
+          assert(s.proficiencyPct >= 0 && s.proficiencyPct <= 100, 'proficiencyPct out of range');
+          bySkill[s.skill] = s;
+        });
+        // Python is assessment-verified (86% vs 80 target) → beginner content must be skipped
+        assertEquals(bySkill.Python.status, 'Already demonstrated', 'assessment-verified Python must be Already demonstrated');
+        assertEquals(bySkill.Python.priority, 'Skipped', 'demonstrated skills must be deprioritised');
+        assert(out.skippedBeginnerTopics.indexOf('Python') !== -1, 'Python must appear in skippedBeginnerTopics');
+        assert(out.skippedBeginnerTopics.indexOf('Git') !== -1, 'project-demonstrated Git must be skipped');
+        // Never-learned advanced skill flagged as a gap
+        assertEquals(bySkill.Transformers.status, 'Not yet learned', 'Transformers not in sample profile');
+        assert(bySkill.Transformers.proficiencyPct <= 15, 'unlearned skill must have near-zero proficiency');
+        assert(out.priorityOrder.indexOf('Python') === -1 && out.priorityOrder.indexOf('Git') === -1, 'priorityOrder must exclude Skipped skills');
+        // NumPy is self-report only → must surface uncertainty, never inflated proficiency
+        const dsOut = Engine.generatePhase4SkillGap(sampleProfile, 'Data Scientist', defaultState.trackingEvents);
+        const dsBySkill = {};
+        dsOut.skills.forEach((s) => { dsBySkill[s.skill] = s; });
+        assertEquals(dsBySkill.NumPy.status, 'Needs improvement', 'self-reported-only NumPy must be Needs improvement');
+        assert(dsBySkill.NumPy.proficiencyPct <= 55, 'self-reported-only skill must stay deflated');
+        assert(dsOut.uncertaintyNotes.some((n) => n.indexOf('NumPy') === 0), 'NumPy uncertainty must be documented');
+        assertEquals(dsBySkill['Data Visualisation'].status, 'Not yet learned', 'unevidenced Data Scientist skill must be a gap');
+      }),
+      test('phase5 fallback roadmap skips demonstrated skills and cites verified resources', () => {
+        const gapOut = Engine.generatePhase4SkillGap(sampleProfile, 'AI Engineer', defaultState.trackingEvents);
+        const skippedSet = new Set(gapOut.skills.filter((s) => s.priority === 'Skipped').map((s) => s.skill));
+        const out = Engine.generatePhase5Roadmap(sampleProfile, 'AI Engineer', defaultState.trackingEvents, []);
+        checkRequired('phase5', out, EXPECTED_TOP_REQUIRED.phase5_dynamic_roadmap);
+        assertEquals(out.targetRole, 'AI Engineer', 'targetRole echo');
+        assert(out.milestones.length > 0, 'expected milestones');
+        out.milestones.forEach((m) => {
+          checkRequired('phase5.milestone', m, SCHEMA_NESTED_REQUIRED.phase5_dynamic_roadmap.fields);
+          assert(!skippedSet.has(m.skillToLearn), 'roadmap must not reteach demonstrated skill: ' + m.skillToLearn);
+          assert(Array.isArray(m.resources) && m.resources.length > 0, 'milestone needs resources');
+          assert(Array.isArray(m.assessmentQuestions) && m.assessmentQuestions.length > 0, 'milestone needs assessment questions');
+          assert(typeof m.miniProject === 'string' && m.miniProject.length > 10, 'milestone needs a mini project');
+        });
+        const dl = out.milestones.find((m) => m.skillToLearn === 'Deep Learning');
+        if (dl) assertEquals(dl.resources[0], Catalog.VERIFIED_RESOURCES['Deep Learning'][0], 'Deep Learning milestone must cite the verified resource');
+        assert(out.resourceUpdateAlerts.length > 0, 'resource update alerts expected');
+        const completedIds = out.milestones.slice(0, 1).map((m) => m.id);
+        const withDone = Engine.generatePhase5Roadmap(sampleProfile, 'AI Engineer', defaultState.trackingEvents, completedIds);
+        assertEquals(withDone.milestones.find((m) => m.id === completedIds[0]).completed, true, 'completedMilestoneIds must mark milestone completed');
+      }),
+      test('phase6 fallback review satisfies schema and flags real snippet defects without fabrication', () => {
+        const snippet = defaultState.projectReviewInput;
+        const out = Engine.analyzePhase6Project(snippet, sampleProfile);
+        checkRequired('phase6', out, EXPECTED_TOP_REQUIRED.phase6_project_review);
+        assert(out.verifiedIssues.some((v) => /credential|secret|API key/i.test(v)), 'hardcoded API key in snippet must be flagged');
+        assert(out.verifiedIssues.some((v) => /error handling/i.test(v)), 'fetch without try/catch must be flagged');
+        assert(out.verifiedIssues.some((v) => /console\.log|logging/i.test(v)), 'console.log must be flagged');
+        assert(out.identifiedTechnologies.indexOf('fetch') !== -1, 'fetch usage should be detected as technology');
+        assert(out.needsManualCheck.length > 0, 'missing tests/README must land in needsManualCheck');
+        assert(out.architectureSummary.indexOf('snippet') !== -1 || out.architectureSummary.indexOf('code') !== -1, 'architecture summary must state code-grounded basis');
+
+        const noCode = Engine.analyzePhase6Project({ title: 'T', description: 'A descriptive summary text.', githubUrl: 'https://github.com/x/y', codeSnippet: '' }, sampleProfile);
+        assert(noCode.verifiedIssues.some((v) => /was not performed|not.*inspected/i.test(v)), 'must admit static inspection was not performed without code');
+        assert(noCode.needsManualCheck.some((v) => /repository/i.test(v)), 'unfetched GitHub URL must require manual check');
+        assert(noCode.architectureSummary.indexOf('only') !== -1, 'architecture summary must stay description-only');
+      }),
+      test('phase7 fallback JD matcher is strictly evidence-based', () => {
+        const out = Engine.generatePhase7ResumeAndJDMatch(sampleProfile, 'Needs Python, SQL, Docker, PyTorch and REST APIs experience.');
+        assert(out.jdMatchReport, 'JD text must produce a match report');
+        assert(out.jdMatchReport.matchedSkills.some((m) => /^Python /.test(m)), 'assessment-verified Python must be matched');
+        assert(out.jdMatchReport.matchedSkills.some((m) => /^SQL /.test(m)), 'certificate-backed SQL must be matched');
+        ['Docker', 'PyTorch', 'REST APIs'].forEach((sk) =>
+          assert(out.jdMatchReport.missingSkills.indexOf(sk) !== -1, 'unevidenced skill must be listed missing: ' + sk));
+        assertEquals(out.jdMatchReport.matchPct, 40, '2 of 5 detected keywords matched → 40%');
+        assert(typeof out.jdMatchReport.note === 'string' && /without inventing/i.test(out.jdMatchReport.note), 'match note must disclaim fabrication');
+        assertEquals(out.missingInfo.length, 0, 'complete sample profile must have no resume gaps flagged');
+        const sparseProfile = JSON.parse(JSON.stringify(sampleProfile));
+        sparseProfile.projects = sparseProfile.projects.slice(0, 1);
+        sparseProfile.projects[0].githubUrl = '';
+        sparseProfile.academics.name = '';
+        const sparse = Engine.generatePhase7ResumeAndJDMatch(sparseProfile, '');
+        assert(sparse.missingInfo.some((m) => /Full Name/i.test(m)), 'missing name must be requested, never fabricated');
+        assert(sparse.missingInfo.some((m) => /2 detailed projects/i.test(m)), 'thin project list must be flagged');
+        assert(sparse.missingInfo.some((m) => /GitHub repository links/i.test(m)), 'missing repo links must be flagged');
+        assertEquals(sparse.resumeData.header.name, '[Your Name]', 'resume template must use placeholder instead of inventing a name');
+        const noJd = Engine.generatePhase7ResumeAndJDMatch(sampleProfile, '');
+        assertEquals(noJd.jdMatchReport, null, 'empty JD must yield null report');
+      }),
+      test('phase7/8 helpers: interview bank and evaluator behave sanely', () => {
+        ['Technical', 'Coding', 'HR'].forEach((t) => {
+          const qs = Engine.generateMockInterviewQuestions('AI Engineer', t);
+          assertEquals(qs.length, 3, 'expected 3 ' + t + ' questions');
+          qs.forEach((q) => assert(typeof q === 'string' && q.length > 10, t + ' question too thin'));
+        });
+        const weak = Engine.evaluateMockInterviewAnswer('q', 'I would use a hashmap.');
+        assert(weak.scoreOutOf10 >= 4 && weak.scoreOutOf10 <= 6, 'terse answer must score low-mid');
+        assert(/Too brief/i.test(weak.feedback), 'terse answer feedback must say too brief');
+        const strong = Engine.evaluateMockInterviewAnswer('q', 'I built a caching layer because p95 latency was 400ms; using an LRU cache with O(1) lookup brought it to 30ms, and I validated the result with load tests and added regression tests around eviction behaviour.');
+        assert(strong.scoreOutOf10 >= 8, 'concrete detailed answer must score high');
+        assert(/Follow-up: If traffic/i.test(strong.followUpQuestion), 'strong answers must earn the harder follow-up');
+      }),
+
+      // ---------- evidence tier calibration ----------
+      test('evidence tiers calibrate proficiency monotonically (self < cert < project < assessment)', () => {
+        const p = Catalog.createEmptyStudentProfile();
+        p.selfReportedSkills = ['Kubernetes', 'SQL'];
+        p.projects = [{ title: 'P', technologies: ['Docker'] }];
+        p.certifications = [{ name: 'C', skills: ['SQL'] }];
+        p.assessmentResults = { taken: true, scorePct: 90, verifiedSkills: ['Python'] };
+        const map = Engine.buildSkillEvidenceMap(p, []);
+        assertEquals(map.kubernetes.evidenceTier, 'self_reported', 'claim-only skill must stay self_reported');
+        assert(map.kubernetes.proficiencyPct <= 50, 'claim-only proficiency must stay deflated');
+        assertEquals(map.kubernetes.estimatedLevel, 'Unverified', 'claim-only level must be Unverified');
+        assertEquals(map.sql.evidenceTier, 'certificate_backed', 'certificate-only skill must be certificate_backed');
+        assertEquals(map.docker.evidenceTier, 'project_demonstrated', 'project skill must be project_demonstrated');
+        assertEquals(map.python.evidenceTier, 'assessment_verified', 'assessment skill must be assessment_verified');
+        assert(map.sql.proficiencyPct < map.docker.proficiencyPct, 'project evidence must outrank certificate evidence');
+        assert(map.docker.proficiencyPct < map.python.proficiencyPct, 'assessment evidence must outrank project evidence');
+        assert(map.python.proficiencyPct <= 96, 'proficiency must be capped below 100');
+      }),
+
+      // ---------- state / llm config defaults ----------
+      test('default demo state wires local LLM mode and demo profile', () => {
+        const s = State.createDefaultState(demoUser);
+        assertEquals(s.llmConfig.mode, 'local', 'default mode must be local');
+        assertEquals(s.llmConfig.provider, 'gemini', 'default provider');
+        assertEquals(s.llmConfig.model, 'gemini-2.5-flash', 'default model');
+        assertEquals(s.llmConfig.apiKey, '', 'no API key by default');
+        assertEquals(s.profile.academics.branch, 'CSE (AI & ML)', 'demo profile branch');
+        assertEquals(s.selectedTargetRole, 'AI Engineer', 'demo target role');
+        assertEquals(s.trackingEvents.length, 1, 'demo tracking seed event');
+      }),
+      test('state hydrate merges llmConfig without losing defaults', () => {
+        const fresh = State.createDefaultState(freshUser);
+        assertEquals(fresh.llmConfig.mode, 'local', 'fresh user default local');
+        assertEquals(fresh.selectedTargetRole, 'Software Engineer', 'fresh user default role');
+        assertEquals(fresh.trackingEvents.length, 0, 'fresh user has no seed events');
+        assertEquals(fresh.profile.academics.name, 'New Student', 'fresh profile inherits account name');
+        const merged = State.hydrateState({ activePhase: 'phase5', llmConfig: { mode: 'live', apiKey: 'abc' } }, demoUser);
+        assertEquals(merged.activePhase, 'phase5', 'parsed phase preserved');
+        assertEquals(merged.llmConfig.mode, 'live', 'parsed llm mode preserved');
+        assertEquals(merged.llmConfig.provider, 'gemini', 'llm defaults backfill missing keys');
+        assertEquals(merged.llmConfig.model, 'gemini-2.5-flash', 'model default backfilled');
+        const nullHydrate = State.hydrateState(null, demoUser);
+        assertEquals(nullHydrate.llmConfig.mode, 'local', 'null state hydrates to defaults');
+      }),
+      test('escapeHtml neutralises markup in rendered LLM output paths', () => {
+        assertEquals(State.escapeHtml('<img src=x onerror=alert(1)>'), '&lt;img src=x onerror=alert(1)&gt;', 'angle brackets must be escaped');
+        assertEquals(State.escapeHtml(null), '', 'null tolerated');
+      }),
+
+      // ---------- live LLM transport: gemini ----------
+      test('live gemini call sends master prompt + JSON mode and parses clean JSON', async () => {
+        window.__fetchCalls.length = 0;
+        window.__scenario = 'gemini_ok';
+        const res = await LLMCore.runTask({
+          taskName: 'phase3_career_recommendations',
+          studentContext: { profile: sampleProfile, targetRole: 'AI Engineer' },
+          extraPayload: { targetBranch: 'CSE (AI & ML)' },
+          llmConfig: { mode: 'live', provider: 'gemini', apiKey: 'test-key-1', model: '' },
+          expectJson: true,
+          fallbackFn: () => Engine.generatePhase3Recommendations(sampleProfile, [])
+        });
+        assertEquals(res.source, 'Live LLM (gemini)', 'source must be live gemini');
+        assertEquals(res.warning, undefined, 'no warning expected');
+        assertEquals(res.data.crossBranchNote, 'Simulated cross-branch note.', 'simulated live payload must be returned');
+        assertEquals(res.data.recommendations[0].role, 'AI Engineer', 'live payload nested field parsed');
+        assertEquals(window.__fetchCalls.length, 1, 'exactly one API call expected');
+        const call = window.__fetchCalls[0];
+        assert(call.url.indexOf('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent') === 0, 'gemini endpoint/model wrong: ' + call.url);
+        assert(call.url.indexOf('key=test-key-1') !== -1, 'API key must travel as query param');
+        const body = JSON.parse(call.opts.body);
+        assertEquals(body.systemInstruction.parts[0].text, LLMCore.MASTER_SYSTEM_PROMPT, 'master system prompt must be sent as systemInstruction');
+        assertEquals(body.generationConfig.responseMimeType, 'application/json', 'JSON response mode must be requested');
+        assertEquals(body.generationConfig.temperature, 0.3, 'temperature pinned low for schema stability');
+        assert(body.contents[0].parts[0].text.indexOf('TASK: phase3_career_recommendations') !== -1, 'user prompt must embed the structured task');
+        assert(body.contents[0].parts[0].text.indexOf('"targetBranch"') !== -1, 'user prompt must embed task payload');
+      }),
+      test('live gemini tolerates markdown-fenced JSON responses', async () => {
+        window.__scenario = 'gemini_fenced';
+        const res = await LLMCore.runTask({
+          taskName: 'phase3_career_recommendations',
+          studentContext: { profile: sampleProfile },
+          llmConfig: { mode: 'live', provider: 'gemini', apiKey: 'k', model: 'gemini-2.0-flash' },
+          expectJson: true,
+          fallbackFn: () => ({})
+        });
+        assertEquals(res.source, 'Live LLM (gemini)', 'fenced JSON must still resolve via live path');
+        assertEquals(res.data.recommendations[0].suitabilityScore, 91, 'fenced payload parsed');
+        const call = window.__fetchCalls[window.__fetchCalls.length - 1];
+        assert(call.url.indexOf('models/gemini-2.0-flash') !== -1, 'custom model name must be honoured');
+      }),
+      test('live gemini HTTP error falls back deterministically with warning', async () => {
+        window.__scenario = 'gemini_error400';
+        const res = await LLMCore.runTask({
+          taskName: 'phase3_career_recommendations',
+          studentContext: { profile: sampleProfile },
+          llmConfig: { mode: 'live', provider: 'gemini', apiKey: 'bad', model: '' },
+          expectJson: true,
+          fallbackFn: () => Engine.generatePhase3Recommendations(sampleProfile, [])
+        });
+        assertEquals(res.source, 'Evidence Engine (Fallback)', 'must degrade to fallback');
+        assert(/Gemini API error \(400\)/.test(res.warning), 'warning must carry provider + status: ' + res.warning);
+        assert(res.data.recommendations.length === 5, 'fallback data must still satisfy schema');
+      }),
+      test('live gemini empty candidate payload falls back', async () => {
+        window.__scenario = 'gemini_empty';
+        const res = await LLMCore.runTask({
+          taskName: 'phase5_dynamic_roadmap',
+          studentContext: { profile: sampleProfile },
+          llmConfig: { mode: 'live', provider: 'gemini', apiKey: 'k', model: '' },
+          expectJson: true,
+          fallbackFn: () => Engine.generatePhase5Roadmap(sampleProfile, 'AI Engineer', [], [])
+        });
+        assertEquals(res.source, 'Evidence Engine (Fallback)', 'empty live response must fall back');
+        assert(/Empty response from Gemini API/.test(res.warning), 'warning must name empty response');
+        assert(res.data.milestones.length > 0, 'fallback roadmap still populated');
+      }),
+      test('live gemini malformed JSON falls back instead of crashing', async () => {
+        window.__scenario = 'gemini_badjson';
+        const res = await LLMCore.runTask({
+          taskName: 'phase4_skill_gap_report',
+          studentContext: { profile: sampleProfile },
+          llmConfig: { mode: 'live', provider: 'gemini', apiKey: 'k', model: '' },
+          expectJson: true,
+          fallbackFn: () => Engine.generatePhase4SkillGap(sampleProfile, 'AI Engineer', [])
+        });
+        assertEquals(res.source, 'Evidence Engine (Fallback)', 'unparseable live JSON must fall back');
+        assert(res.warning && res.warning.length > 0, 'warning expected');
+        assertEquals(res.data.targetRole, 'AI Engineer', 'fallback gap report intact');
+      }),
+
+      // ---------- live LLM transport: openai ----------
+      test('live openai call sends bearer auth + json_object mode and parses payload', async () => {
+        window.__fetchCalls.length = 0;
+        window.__scenario = 'openai_ok';
+        const res = await LLMCore.runTask({
+          taskName: 'phase3_career_recommendations',
+          studentContext: { profile: sampleProfile },
+          llmConfig: { mode: 'live', provider: 'openai', apiKey: 'sk-test-2', model: 'gpt-4o-mini' },
+          expectJson: true,
+          fallbackFn: () => ({})
+        });
+        assertEquals(res.source, 'Live LLM (openai)', 'source must be live openai');
+        assertEquals(res.data.recommendations[0].missingSkills[0], 'RAG', 'openai payload parsed');
+        const call = window.__fetchCalls[0];
+        assertEquals(call.url, 'https://api.openai.com/v1/chat/completions', 'openai endpoint');
+        assertEquals(call.opts.headers.Authorization, 'Bearer sk-test-2', 'bearer auth header');
+        const body = JSON.parse(call.opts.body);
+        assertEquals(body.model, 'gpt-4o-mini', 'model echoed');
+        assertEquals(body.response_format.type, 'json_object', 'json_object mode requested');
+        assertEquals(body.messages[0].role, 'system', 'master prompt must be the system message');
+        assertEquals(body.messages[0].content, LLMCore.MASTER_SYSTEM_PROMPT, 'system message must be the master prompt');
+        assert(body.messages[1].content.indexOf('TASK: phase3_career_recommendations') !== -1, 'user message must embed structured task');
+      }),
+      test('live openai free-text mentor reply skips JSON mode and returns raw string', async () => {
+        window.__fetchCalls.length = 0;
+        window.__scenario = 'openai_text';
+        const res = await LLMCore.runTask({
+          taskName: 'phase6_career_mentor_chat',
+          studentContext: { profile: sampleProfile, targetRole: 'AI Engineer' },
+          extraPayload: { question: 'What should I learn next?' },
+          llmConfig: { mode: 'live', provider: 'openai', apiKey: 'sk-t', model: '' },
+          expectJson: false,
+          fallbackFn: () => 'local grounded reply'
+        });
+        assertEquals(res.source, 'Live LLM (openai)', 'live mentor chat source');
+        assertEquals(typeof res.data, 'string', 'free-text task must return a string');
+        assertEquals(res.data, 'Plain mentor answer text.', 'raw live text returned verbatim');
+        const body = JSON.parse(window.__fetchCalls[0].opts.body);
+        assertEquals(body.response_format, undefined, 'json_object mode must be omitted for free-text tasks');
+      }),
+      test('live mode without API key silently uses local engine (no network)', async () => {
+        window.__fetchCalls.length = 0;
+        const res = await LLMCore.runTask({
+          taskName: 'phase3_career_recommendations',
+          studentContext: { profile: sampleProfile },
+          llmConfig: { mode: 'live', provider: 'gemini', apiKey: '', model: '' },
+          expectJson: true,
+          fallbackFn: () => Engine.generatePhase3Recommendations(sampleProfile, [])
+        });
+        assertEquals(res.source, 'Evidence Engine (Local Deterministic)', 'missing key must resolve to local engine');
+        assertEquals(window.__fetchCalls.length, 0, 'no network call may be attempted without a key');
+        assertEquals(res.data.recommendations.length, 5, 'local data intact');
+      }),
+      test('local mode (default) never touches the network', async () => {
+        window.__fetchCalls.length = 0;
+        const res = await LLMCore.runTask({
+          taskName: 'phase6_career_mentor_chat',
+          studentContext: { profile: sampleProfile },
+          llmConfig: { mode: 'local', provider: 'gemini', apiKey: 'ignored', model: '' },
+          expectJson: false,
+          fallbackFn: () => 'grounded local answer'
+        });
+        assertEquals(res.source, 'Evidence Engine (Local Deterministic)', 'local mode source');
+        assertEquals(res.data, 'grounded local answer', 'local fallback text');
+        assertEquals(window.__fetchCalls.length, 0, 'local mode must not call any endpoint');
+      }),
+      test('unsupported provider fails over to fallback with actionable warning', async () => {
+        window.__scenario = 'gemini_ok';
+        const res = await LLMCore.runTask({
+          taskName: 'phase3_career_recommendations',
+          studentContext: { profile: sampleProfile },
+          llmConfig: { mode: 'live', provider: 'anthropic', apiKey: 'k', model: '' },
+          expectJson: true,
+          fallbackFn: () => Engine.generatePhase3Recommendations(sampleProfile, [])
+        });
+        assertEquals(res.source, 'Evidence Engine (Fallback)', 'unknown provider must fall back');
+        assert(/Unsupported LLM provider/.test(res.warning), 'warning must name unsupported provider');
+      }),
+
+      // ---------- catalog integrity feeding the LLM context ----------
+      test('catalog: role/skill/resource integrity for LLM grounding', () => {
+        assertEquals(Catalog.CAREER_ROLES.length, 12, 'expected 12 career roles');
+        const roleNames = new Set(Catalog.CAREER_ROLES.map((r) => r.role));
+        ['AI Engineer', 'Machine Learning Engineer', 'Full Stack Developer', 'Software Engineer', 'Cybersecurity Analyst', 'NLP Engineer', 'Computer Vision Engineer'].forEach((r) =>
+          assert(roleNames.has(r), 'missing expected role: ' + r));
+        Catalog.CAREER_ROLES.forEach((r) => {
+          assert(r.coreSkills.length >= 6, r.role + ' needs >= 6 core skills');
+          r.coreSkills.forEach((c) => {
+            assert(Catalog.ALL_SKILLS.indexOf(c.skill) !== -1, 'role skill not in catalog skill list: ' + c.skill);
+            assert(c.minTarget >= 65 && c.minTarget <= 90, 'minTarget out of sane range');
+          });
+          assert(r.projectIdeas.length === 3, r.role + ' should offer 3 project ideas');
+        });
+        Object.keys(Catalog.VERIFIED_RESOURCES).forEach((k) =>
+          assert(Catalog.ALL_SKILLS.indexOf(k) !== -1 || k === 'Python' || k === 'SQL', 'resource key not a catalog skill: ' + k));
+        assert(Catalog.VERIFIED_RESOURCES['LLM Development'].length >= 1, 'LLM Development resources expected');
+        assertEquals(Catalog.ASSESSMENT_BANK.length, 6, 'expected 6 diagnostic questions');
+        Catalog.ASSESSMENT_BANK.forEach((a) => {
+          assertEquals(a.options.length, 4, 'assessment options count');
+          assert(a.correctIndex >= 0 && a.correctIndex <= 3, 'correctIndex range');
+        });
+      })
+    ];
+  }
+
+  runAll().catch((e) => {
+    document.getElementById('results').textContent = 'CPTESTS ' + JSON.stringify({ harnessError: String(e && e.message || e) });
+  });
+})();
+</script>
+</body>
+</html>

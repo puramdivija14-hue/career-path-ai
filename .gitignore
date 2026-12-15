@@ -1,0 +1,11 @@
+# Local accounts, password hashes, session secret, and any stored LLM API keys
+data/
+
+# Test harness scratch and diagnostics output
+tests/*.txt
+
+# OS / editor noise
+Thumbs.db
+.DS_Store
+desktop.ini
+*.log

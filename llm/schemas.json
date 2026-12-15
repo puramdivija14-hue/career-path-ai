@@ -1,0 +1,188 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CareerPath AI Phase Output Schemas",
+  "phases": {
+    "phase1_profile_analysis": {
+      "type": "object",
+      "required": ["studentSummary", "verifiedCapabilities", "evidenceBreakdown", "profileCompletenessPct", "missingCriticalInfo"],
+      "properties": {
+        "studentSummary": { "type": "string" },
+        "profileCompletenessPct": { "type": "number", "minimum": 0, "maximum": 100 },
+        "verifiedCapabilities": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["skill", "evidenceTier", "estimatedLevel", "evidenceNotes"],
+            "properties": {
+              "skill": { "type": "string" },
+              "evidenceTier": {
+                "type": "string",
+                "enum": ["assessment_verified", "project_demonstrated", "certificate_backed", "self_reported"]
+              },
+              "estimatedLevel": { "type": "string", "enum": ["Strong", "Intermediate", "Developing", "Unverified"] },
+              "evidenceNotes": { "type": "string" }
+            }
+          }
+        },
+        "evidenceBreakdown": {
+          "type": "object",
+          "properties": {
+            "projectsCount": { "type": "integer" },
+            "certificationsCount": { "type": "integer" },
+            "hackathonsCount": { "type": "integer" },
+            "internshipsCount": { "type": "integer" }
+          }
+        },
+        "missingCriticalInfo": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "phase2_interest_ability_report": {
+      "type": "object",
+      "required": ["assessmentSummary", "abilityScores", "dominantDomains", "suggestedDirections", "plainLanguageExplanation"],
+      "properties": {
+        "assessmentSummary": { "type": "string" },
+        "abilityScores": {
+          "type": "object",
+          "properties": {
+            "logicalReasoning": { "type": "number" },
+            "programmingFundamentals": { "type": "number" },
+            "problemSolving": { "type": "number" },
+            "dataAndAlgorithms": { "type": "number" }
+          }
+        },
+        "dominantDomains": { "type": "array", "items": { "type": "string" } },
+        "suggestedDirections": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["role", "plainDescription", "whyItFits"],
+            "properties": {
+              "role": { "type": "string" },
+              "plainDescription": { "type": "string" },
+              "whyItFits": { "type": "string" }
+            }
+          }
+        },
+        "plainLanguageExplanation": { "type": "string" }
+      }
+    },
+    "phase3_career_recommendations": {
+      "type": "object",
+      "required": ["recommendations", "crossBranchNote"],
+      "properties": {
+        "crossBranchNote": { "type": "string" },
+        "recommendations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["rank", "role", "suitabilityScore", "alignmentLabel", "whyItMatches", "existingRelevantSkills", "missingSkills", "careerRequirements", "futureLearningDirection", "projectSuggestions"],
+            "properties": {
+              "rank": { "type": "integer" },
+              "role": { "type": "string" },
+              "suitabilityScore": { "type": "number" },
+              "alignmentLabel": { "type": "string" },
+              "whyItMatches": { "type": "string" },
+              "existingRelevantSkills": { "type": "array", "items": { "type": "string" } },
+              "missingSkills": { "type": "array", "items": { "type": "string" } },
+              "careerRequirements": { "type": "array", "items": { "type": "string" } },
+              "futureLearningDirection": { "type": "string" },
+              "projectSuggestions": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        }
+      }
+    },
+    "phase4_skill_gap_report": {
+      "type": "object",
+      "required": ["targetRole", "overallReadinessPct", "skippedBeginnerTopics", "skills", "uncertaintyNotes", "priorityOrder"],
+      "properties": {
+        "targetRole": { "type": "string" },
+        "overallReadinessPct": { "type": "number" },
+        "skippedBeginnerTopics": { "type": "array", "items": { "type": "string" } },
+        "uncertaintyNotes": { "type": "array", "items": { "type": "string" } },
+        "priorityOrder": { "type": "array", "items": { "type": "string" } },
+        "skills": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["skill", "status", "proficiencyPct", "confidenceSource", "priority", "reason"],
+            "properties": {
+              "skill": { "type": "string" },
+              "status": {
+                "type": "string",
+                "enum": ["Already demonstrated", "Strong", "Intermediate", "Needs improvement", "Not yet learned"]
+              },
+              "proficiencyPct": { "type": "number" },
+              "confidenceSource": { "type": "string" },
+              "priority": { "type": "string", "enum": ["Critical", "High", "Medium", "Skipped"] },
+              "reason": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "phase5_dynamic_roadmap": {
+      "type": "object",
+      "required": ["targetRole", "skippedLevels", "milestones", "resourceUpdateAlerts"],
+      "properties": {
+        "targetRole": { "type": "string" },
+        "skippedLevels": { "type": "array", "items": { "type": "string" } },
+        "milestones": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "level", "skillToLearn", "whyRequired", "currentProficiency", "targetProficiency", "resources", "practicalExercises", "miniProject", "completionCriteria", "assessmentQuestions", "nextMilestone"],
+            "properties": {
+              "id": { "type": "string" },
+              "level": { "type": "string" },
+              "skillToLearn": { "type": "string" },
+              "whyRequired": { "type": "string" },
+              "currentProficiency": { "type": "string" },
+              "targetProficiency": { "type": "string" },
+              "resources": { "type": "array", "items": { "type": "string" } },
+              "practicalExercises": { "type": "array", "items": { "type": "string" } },
+              "miniProject": { "type": "string" },
+              "completionCriteria": { "type": "string" },
+              "assessmentQuestions": { "type": "array", "items": { "type": "string" } },
+              "nextMilestone": { "type": "string" }
+            }
+          }
+        },
+        "resourceUpdateAlerts": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "phase6_project_review": {
+      "type": "object",
+      "required": ["projectPurpose", "identifiedTechnologies", "architectureSummary", "verifiedIssues", "needsManualCheck", "improvements", "recommendedFeatures", "industryRelevance"],
+      "properties": {
+        "projectPurpose": { "type": "string" },
+        "identifiedTechnologies": { "type": "array", "items": { "type": "string" } },
+        "architectureSummary": { "type": "string" },
+        "verifiedIssues": { "type": "array", "items": { "type": "string" } },
+        "needsManualCheck": { "type": "array", "items": { "type": "string" } },
+        "improvements": { "type": "array", "items": { "type": "string" } },
+        "recommendedFeatures": { "type": "array", "items": { "type": "string" } },
+        "industryRelevance": { "type": "string" }
+      }
+    },
+    "phase7_placement_prep": {
+      "type": "object",
+      "required": ["resumeData", "jdMatchReport", "companyChecklist"],
+      "properties": {
+        "resumeData": { "type": "object" },
+        "jdMatchReport": { "type": "object" },
+        "companyChecklist": { "type": "array", "items": { "type": "object" } }
+      }
+    },
+    "phase8_continuous_tracking": {
+      "type": "object",
+      "required": ["updatedSummary", "newlyRecognisedSkills", "recalculatedReadinessPct", "nextLogicalMilestone"],
+      "properties": {
+        "updatedSummary": { "type": "string" },
+        "newlyRecognisedSkills": { "type": "array", "items": { "type": "string" } },
+        "recalculatedReadinessPct": { "type": "number" },
+        "nextLogicalMilestone": { "type": "string" }
+      }
+    }
+  }
+}
