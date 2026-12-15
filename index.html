@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CareerPath AI — Know your journey. Find your direction. Become industry-ready.</title>
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="src/llm-core.js"></script>
+  <script defer src="src/data-catalog.js"></script>
+  <script defer src="src/intelligence-engine.js"></script>
+  <script defer src="src/state.js"></script>
+  <script defer src="src/auth.js"></script>
+  <script defer src="src/ui-phases-1-4.js"></script>
+  <script defer src="src/ui-phases-5-8.js"></script>
+  <script defer src="src/app.js"></script>
+</head>
+<body>
+  <section id="auth-gate" class="auth-gate">
+    <div class="auth-card">
+      <div class="brand">
+        <div class="brand-mark">CP</div>
+        <div>
+          <h1>CareerPath AI</h1>
+          <p>Know your journey. Find your direction. Become industry-ready.</p>
+        </div>
+      </div>
+
+      <div class="auth-tabs mt-md">
+        <button type="button" id="tab-login" class="auth-tab auth-tab-active">Sign In</button>
+        <button type="button" id="tab-register" class="auth-tab">Create Account</button>
+      </div>
+
+      <div id="auth-error" class="auth-error hidden"></div>
+
+      <form id="login-form" class="form-stack mt-sm">
+        <label>Student Email
+          <input type="email" id="login-email" required placeholder="you@college.edu">
+        </label>
+        <label>Password
+          <input type="password" id="login-password" required placeholder="Enter your password">
+        </label>
+        <button type="submit" class="btn btn-primary">Sign In to Workspace</button>
+      </form>
+
+      <form id="register-form" class="form-stack mt-sm hidden">
+        <label>Full Name
+          <input type="text" id="reg-name" required placeholder="e.g., Priya Nair">
+        </label>
+        <label>Student Email
+          <input type="email" id="reg-email" required placeholder="you@college.edu">
+        </label>
+        <label>Password (min 6 characters)
+          <input type="password" id="reg-password" required minlength="6" placeholder="Create a password">
+        </label>
+        <label>Confirm Password
+          <input type="password" id="reg-confirm" required minlength="6" placeholder="Repeat password">
+        </label>
+        <button type="submit" class="btn btn-primary">Create Student Account</button>
+      </form>
+
+      <div class="divider"></div>
+      <div class="form-stack">
+        <button type="button" id="demo-login-btn" class="btn btn-secondary">Quick Demo Sign In (Aarav • CSE AI &amp; ML)</button>
+        <div class="small muted text-center">Demo credentials: <code>aarav@careerpath.edu</code> / <code>Demo@1234</code></div>
+        <div id="auth-storage-note" class="small muted text-center"></div>
+      </div>
+    </div>
+  </section>
+
+  <div id="app-shell" class="hidden">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">CP</div>
+        <div>
+          <h1>CareerPath AI</h1>
+          <p>Know your journey. Find your direction. Become industry-ready.</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span class="status-pill" id="active-student-badge">Loading...</span>
+        <span class="user-pill" id="auth-user-pill"></span>
+        <button class="btn btn-secondary" id="load-sample-btn">Load CSE AI&amp;ML Sample</button>
+        <button class="btn btn-secondary" id="reset-profile-btn">Reset Profile</button>
+        <button class="btn btn-secondary" id="export-json-btn">Export JSON</button>
+        <button class="btn btn-primary" id="open-llm-settings-btn">LLM Settings</button>
+        <button class="btn btn-secondary" id="logout-btn">Sign Out</button>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <aside class="sidebar">
+        <div class="sidebar-label">8-Phase Development Workflow</div>
+        <nav id="phase-nav" class="phase-nav"></nav>
+        <div class="sidebar-footer">
+          <strong>Core Principle</strong>
+          <p>Never recommend beginner learning when skills are already demonstrated through projects, certificates, or assessments.</p>
+        </div>
+      </aside>
+
+      <main id="main-content" class="main-content"></main>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="llm-modal">
+    <div class="modal-card">
+      <div class="item-top">
+        <h3>LLM Intelligence Engine Settings</h3>
+        <button class="btn-icon" id="close-llm-modal">✕</button>
+      </div>
+      <p class="small muted mt-xs">Uses the Master System Prompt and Phase 1–8 JSON schemas. Works offline with the local Evidence Engine or live via Gemini / OpenAI APIs.</p>
+      <div class="form-stack mt-sm">
+        <label>Execution Mode
+          <select id="llm-mode">
+            <option value="local">Local Evidence Engine (Offline / Zero Key)</option>
+            <option value="live">Live LLM API (Master System Prompt + Schemas)</option>
+          </select>
+        </label>
+        <label>Provider
+          <select id="llm-provider">
+            <option value="gemini">Google Gemini API</option>
+            <option value="openai">OpenAI Chat Completions API</option>
+          </select>
+        </label>
+        <label>Model Name
+          <input type="text" id="llm-model" placeholder="gemini-2.5-flash or gpt-4o-mini">
+        </label>
+        <label>API Key (Stored per authenticated profile)
+          <input type="password" id="llm-apikey" placeholder="Paste API key for live LLM calls">
+        </label>
+        <button class="btn btn-primary" id="save-llm-settings">Save Configuration</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+</body>
+</html>
